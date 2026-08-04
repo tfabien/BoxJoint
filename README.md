@@ -46,6 +46,37 @@ To create a Box Joint, open the Box Joint Add-In and select the outside faces of
 
 A Box Joint feature can be modified at any time by selecting it in the timeline and choosing "Edit Feature".
 
+## Parameters
+
+### Fingers
+
+![Fingers, Margin and Finger Ratio](docs/images/fingers.svg)
+
+* **Min Fingers** / **Max Fingers** — the fewest/most fingers a joint is allowed to have (always an odd number). If a pair of faces is too short to fit at least Min Fingers, no joint is created for that pair.
+* **Min Finger Width** / **Max Finger Width** — the narrowest/widest a finger is allowed to be. The finger count is chosen automatically, between Min Fingers and Max Fingers, so that finger widths stay within this range while filling the available length as evenly as possible.
+* **Finger Ratio** — splits the joint length between its two interleaved sets of fingers. `0.5` makes both sets the same width; moving away from `0.5` widens one set and narrows the other.
+* **Margin** — uncut length left at each end of the joint, near the outer corners, before the first and after the last finger. Applied evenly to both ends.
+
+### Clearance
+
+![Axial vs Lateral Clearance](docs/images/clearance.svg)
+
+These two parameters both loosen the fit between mating fingers, but in different directions, and are easy to mix up:
+
+* **Axial Clearance** — gap added along the length of each finger (the direction fingers are spaced side by side along the joint), split evenly on both sides of every finger. Prevents a tight interference fit lengthwise.
+* **Lateral Clearance** — gap added in the other in-plane direction: how far a finger's tip sits from the back wall of its socket, measured from the joint's inner corner. Prevents a tight fit front-to-back instead of side-to-side.
+
+### Half Blind Joint
+
+![Half Blind Joint](docs/images/half-blind.svg)
+
+A half-blind joint stops the fingers short of one face, so the joint is hidden from that side (like a drawer front).
+
+* **Enabled** — turns half-blind cutting on. When off, fingers are cut all the way through.
+* **Blind Depth** — whether the depth below is a **Percentage** of the material thickness or an **Absolute** distance.
+* **Blind Depth Percent** / **Blind Depth Absolute** — how much of the material thickness stays uncut near the visible face, hiding the joint from that side.
+* **Tip Clearance** — an optional gap (default `0`) left between the tip of each finger and the bottom of its cavity, so the finger doesn't have to bottom out to seat fully.
+
 ## Example Designs
 
 * [Box ![Box](https://github.com/EvilHacker/BoxJoint/assets/6175398/9ea6beee-c7d9-4b69-b2e3-c20a67efa259)

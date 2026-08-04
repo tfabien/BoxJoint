@@ -1,0 +1,43 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 640 340" font-family="Helvetica, Arial, sans-serif">
+	<rect x="0" y="0" width="640" height="340" fill="#ffffff"/>
+
+	<text x="320" y="28" text-anchor="middle" font-size="18" font-weight="bold" fill="#222">Half Blind Joint</text>
+	<text x="320" y="48" text-anchor="middle" font-size="13" fill="#666">side cross-section through the material thickness</text>
+
+	<!-- material thickness bracket, left -->
+	<path d="M 60 70 L 50 70 L 50 300 L 60 300" stroke="#333" stroke-width="1.5" fill="none"/>
+	<text x="30" y="190" text-anchor="middle" font-size="12" fill="#333" transform="rotate(-90 30 190)">material thickness</text>
+
+	<!-- visible face label -->
+	<text x="340" y="62" text-anchor="middle" font-size="12" fill="#666">visible face (hides the joint)</text>
+	<line x1="90" y1="70" x2="590" y2="70" stroke="#333" stroke-width="2"/>
+
+	<!-- blind depth zone: uncut skin near the visible face -->
+	<rect x="90" y="70" width="500" height="70" fill="#f4a259"/>
+	<text x="340" y="112" text-anchor="middle" font-size="13" fill="#5a3d1f">Blind Depth (uncut, hides the joint)</text>
+
+	<!-- cavity (socket), void -->
+	<rect x="90" y="140" width="500" height="60" fill="#eeeeee" stroke="#999" stroke-dasharray="4 3"/>
+	<text x="340" y="175" text-anchor="middle" font-size="12" fill="#777">cavity</text>
+
+	<!-- tip clearance gap -->
+	<rect x="90" y="200" width="500" height="24" fill="#ffffff" stroke="#c0392b" stroke-width="1.5" stroke-dasharray="4 3"/>
+	<text x="340" y="217" text-anchor="middle" font-size="12" fill="#c0392b">Tip Clearance (gap, default 0)</text>
+
+	<!-- finger (tenon) reaching up from the far face -->
+	<rect x="90" y="224" width="500" height="76" fill="#5b8fd9"/>
+	<text x="340" y="266" text-anchor="middle" font-size="13" fill="#ffffff">finger (tenon), inserted from the far face</text>
+
+	<!-- far face -->
+	<line x1="90" y1="300" x2="590" y2="300" stroke="#333" stroke-width="2"/>
+	<text x="340" y="318" text-anchor="middle" font-size="12" fill="#666">far face</text>
+
+	<!-- depth arrow annotation on the right showing blind depth measured from visible face -->
+	<path d="M 610 70 L 610 140" stroke="#333" stroke-width="1.5" marker-end="url(#arrow2)" marker-start="url(#arrow2)"/>
+	<defs>
+		<marker id="arrow2" markerWidth="8" markerHeight="8" refX="4" refY="4" orient="auto">
+			<path d="M0,0 L8,4 L0,8 z" fill="#333"/>
+		</marker>
+	</defs>
+	<text x="622" y="108" font-size="11" fill="#333" transform="rotate(90 622 108)">Blind Depth (% or absolute)</text>
+</svg>

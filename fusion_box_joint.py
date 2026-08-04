@@ -11,6 +11,34 @@ from .fusion_base_combines import BaseCombines
 from .fusion_cf_addin import FusionCustomFeatureAddIn
 from .fusion_util import *
 
+try:
+	log('fusion_box_joint.py module loaded')
+except:
+	# Application/UI may not be ready yet at import time.
+	pass
+
+
+def _logPoint(label: str, localPoint: adsk.core.Point3D, localToGlobal: adsk.core.Matrix3D):
+	"""
+	Log a point in both joint-local and global coordinates, for comparing the
+	finger-joint math against what actually shows up in the model.
+	"""
+	globalPoint = localPoint.copy()
+	globalPoint.transformBy(localToGlobal)
+	log(f'BoxJoint: {label} local=({localPoint.x:.4f},{localPoint.y:.4f},{localPoint.z:.4f}) '
+		f'global=({globalPoint.x:.4f},{globalPoint.y:.4f},{globalPoint.z:.4f})')
+
+
+def _logVerticalEdge(label: str, x: float, z: float, minY: float, maxY: float, localToGlobal: adsk.core.Matrix3D):
+	"""
+	Log the vertical edge (full local-Y span, i.e. through the material's
+	thickness) at a fixed local (x, z). This is exactly the kind of edge a
+	future dogbone hole would be drilled along, so logging it now gives a
+	head start on that feature.
+	"""
+	_logPoint(f'{label} bottom', adsk.core.Point3D.create(x, minY, z), localToGlobal)
+	_logPoint(f'{label} top', adsk.core.Point3D.create(x, maxY, z), localToGlobal)
+
 
 @dataclass
 class BoxJointParameters:
@@ -34,11 +62,17 @@ class BoxJointParameters:
 		default_factory=lambda: Parameter(0.5))
 	margin: Parameter = field(
 		default_factory=lambda: Parameter.length(centimeters=0))
-	bitDiameter: Parameter = field(
-		default_factory=lambda: Parameter.length(centimeters=0.635))  # 1/4"
 	clearanceAxial: Parameter = field(
 		default_factory=lambda: Parameter.length(centimeters=0))
 	clearanceLateral: Parameter = field(
+		default_factory=lambda: Parameter.length(centimeters=0))
+	halfBlind: bool = False
+	blindDepthMode: str = 'percentage'  # 'percentage' or 'absolute'
+	blindDepthPercent: Parameter = field(
+		default_factory=lambda: Parameter(20))  # 20%
+	blindDepthAbsolute: Parameter = field(
+		default_factory=lambda: Parameter.length(centimeters=0.5))  # 5mm
+	blindTipClearance: Parameter = field(
 		default_factory=lambda: Parameter.length(centimeters=0))
 
 
@@ -80,74 +114,186 @@ class BoxJointAddIn(FusionCustomFeatureAddIn):
 		facesSelectInput.tooltip = 'Select outside faces of bodies to join.'
 		facesSelectInput.setSelectionLimits(2)  # At least two faces needed.
 
-		input = inputs.addIntegerSpinnerCommandInput(
+		fingersGroup = inputs.addGroupCommandInput('fingersGroup', 'Fingers')
+		fingersGroup.isExpanded = True
+		fingerInputs = fingersGroup.children
+
+		input = fingerInputs.addIntegerSpinnerCommandInput(
 			'minFingers', 'Min Fingers',
 			min=3, max=99, spinStep=2,
 			initialValue=int(clamp(params.minFingers.value, 3, 99)))
 		input.expression = params.minFingers.expression
+		input.tooltip = 'Fewest fingers allowed (must be odd).'
+		input.tooltipDescription = (
+			'Fewest fingers allowed (must be odd).<br><br>'
+			'If the joined faces are too short to fit at least this many, no '
+			'joint is created for that pair of faces.')
 
-		input = inputs.addIntegerSpinnerCommandInput(
+		input = fingerInputs.addIntegerSpinnerCommandInput(
 			'maxFingers', 'Max Fingers',
 			min=3, max=99, spinStep=2,
 			initialValue=int(clamp(params.maxFingers.value, 3, 99)))
 		input.expression = params.maxFingers.expression
+		input.tooltip = 'Most fingers allowed (must be odd).'
+		input.tooltipDescription = (
+			'Most fingers allowed (must be odd).<br><br>'
+			'A longer joint gets extra, narrower fingers instead of ever-wider '
+			'ones, up to this limit.')
 
-		input = inputs.addValueInput(
+		input = fingerInputs.addValueInput(
 			'minFingerWidth', 'Min Finger Width',
 			unitType=params.minFingerWidth.units,
 			initialValue=params.minFingerWidth.valueInput)
 		input.minimumValue = 0
 		input.isMinimumInclusive = False
 		input.isMinimumLimited = True
+		input.tooltip = 'Narrowest a finger is allowed to be.'
+		input.tooltipDescription = (
+			'Narrowest a finger is allowed to be.<br><br>'
+			'Fingers are widened to fill the available length before Max '
+			'Fingers is reached.')
 
-		input = inputs.addValueInput(
+		input = fingerInputs.addValueInput(
 			'maxFingerWidth', 'Max Finger Width',
 			unitType=params.maxFingerWidth.units,
 			initialValue=params.maxFingerWidth.valueInput)
 		input.minimumValue = 0
 		input.isMinimumInclusive = False
 		input.isMinimumLimited = True
+		input.tooltip = 'Widest a finger is allowed to be.'
+		input.tooltipDescription = (
+			'Widest a finger is allowed to be.<br><br>'
+			'Once fingers would exceed this, an extra pair of narrower fingers '
+			'is added instead.')
 
-		input = inputs.addFloatSpinnerCommandInput(
+		input = fingerInputs.addFloatSpinnerCommandInput(
 			'fingerRatio', 'Finger Ratio',
 			unitType=Parameter.UNITLESS, min=0.01, max=0.99, spinStep=0.1,
 			initialValue=clamp(params.fingerRatio.value, 0.01, 0.99))
 		input.expression = params.fingerRatio.expression
+		input.tooltip = 'Splits the joint length between its two interleaved sets of fingers.'
+		input.tooltipDescription = (
+			'Splits the joint length between its two interleaved sets of '
+			'fingers.<br><br>'
+			'0.5 makes both sets the same width.<br>'
+			'Moving away from 0.5 widens one set and narrows the other.')
 
-		input = inputs.addValueInput(
+		input = fingerInputs.addValueInput(
 			'margin', 'Margin',
 			unitType=params.margin.units,
 			initialValue=params.margin.valueInput)
 		input.minimumValue = 0
 		input.isMinimumInclusive = True
 		input.isMinimumLimited = True
+		input.tooltip = 'Uncut length left at each end of the joint.'
+		input.tooltipDescription = (
+			'Uncut length left at each end of the joint, near the outer '
+			'corners, before the first and after the last finger.<br><br>'
+			'Applied evenly to both ends. The exact value is nudged slightly '
+			'so a whole number of fingers still fits within Min/Max Finger '
+			'Width.')
 
-		input = inputs.addValueInput(
-			'bitDiameter', 'Tool Diameter',
-			unitType=params.bitDiameter.units,
-			initialValue=params.bitDiameter.valueInput)
-		input.minimumValue = 0
-		input.isMinimumInclusive = True
-		input.isMinimumLimited = True
+		clearanceGroup = inputs.addGroupCommandInput('clearanceGroup', 'Clearance')
+		clearanceGroup.isExpanded = True
+		clearanceInputs = clearanceGroup.children
 
-		input = inputs.addValueInput(
+		input = clearanceInputs.addValueInput(
 			'clearanceAxial', 'Axial Clearance',
 			unitType=params.clearanceAxial.units,
 			initialValue=params.clearanceAxial.valueInput)
 		input.minimumValue = 0
 		input.isMinimumInclusive = True
 		input.isMinimumLimited = True
+		input.tooltip = 'Gap added along the length of each finger.'
+		input.tooltipDescription = (
+			'Gap added along the length of each finger, i.e. the direction the '
+			'fingers are spaced side by side along the joint.<br><br>'
+			'Split evenly on both sides of every finger, so mating fingers are '
+			'not a tight interference fit lengthwise.<br><br>'
+			'Compare to <b>Lateral Clearance</b>, which loosens the '
+			'perpendicular direction instead.')
 
-		input = inputs.addValueInput(
+		input = clearanceInputs.addValueInput(
 			'clearanceLateral', 'Lateral Clearance',
 			unitType=params.clearanceLateral.units,
 			initialValue=params.clearanceLateral.valueInput)
 		input.minimumValue = 0
 		input.isMinimumInclusive = True
 		input.isMinimumLimited = True
+		input.tooltip = 'Gap added between a finger\'s tip and the back of its socket.'
+		input.tooltipDescription = (
+			'Gap added in the other in-plane direction: how far a finger\'s '
+			'tip sits from the back wall of its socket, measured from the '
+			'joint\'s inner corner.<br><br>'
+			'Loosens the fit front-to-back instead of side to side.<br><br>'
+			'Compare to <b>Axial Clearance</b>, which loosens the fit along '
+			'the length of the fingers instead.')
+
+		blindGroup = inputs.addGroupCommandInput('blindGroup', 'Half Blind Joint')
+		blindGroup.isExpanded = True
+		blindInputs = blindGroup.children
+
+		input = blindInputs.addBoolValueInput(
+			'halfBlind', 'Enabled', True, '', params.halfBlind)
+		input.tooltip = 'Do not cut fingers all the way through; leave material to hide the joint.'
+
+		input = blindInputs.addDropDownCommandInput(
+			'blindDepthMode', 'Blind Depth',
+			adsk.core.DropDownStyles.TextListDropDownStyle)
+		input.listItems.add('Percentage', params.blindDepthMode != 'absolute')
+		input.listItems.add('Absolute', params.blindDepthMode == 'absolute')
+		input.tooltip = 'How Blind Depth below is specified.'
+		input.tooltipDescription = (
+			'Whether Blind Depth below is given as a percentage of the '
+			'material thickness or as an absolute distance.')
+
+		input = blindInputs.addFloatSpinnerCommandInput(
+			'blindDepthPercent', 'Blind Depth Percent',
+			unitType=Parameter.UNITLESS, min=1, max=99, spinStep=5,
+			initialValue=clamp(params.blindDepthPercent.value, 1, 99))
+		input.expression = params.blindDepthPercent.expression
+		input.tooltip = 'How much material thickness stays uncut near the visible face.'
+		input.tooltipDescription = (
+			'How much of the material thickness, as a percentage, stays uncut '
+			'near the visible face to hide the joint.')
+
+		input = blindInputs.addValueInput(
+			'blindDepthAbsolute', 'Blind Depth Absolute',
+			unitType=params.blindDepthAbsolute.units,
+			initialValue=params.blindDepthAbsolute.valueInput)
+		input.minimumValue = 0
+		input.isMinimumInclusive = False
+		input.isMinimumLimited = True
+		input.tooltip = 'How much material thickness stays uncut near the visible face.'
+		input.tooltipDescription = (
+			'How much of the material thickness, as an absolute distance, '
+			'stays uncut near the visible face to hide the joint.')
+
+		input = blindInputs.addValueInput(
+			'blindTipClearance', 'Tip Clearance',
+			unitType=params.blindTipClearance.units,
+			initialValue=params.blindTipClearance.valueInput)
+		input.tooltip = 'Gap left between the tip of the finger and the bottom of the cavity.'
+		input.tooltipDescription = (
+			'Gap left between the tip of the finger and the bottom of the '
+			'blind cavity.<br><br>'
+			'0 means the finger touches the bottom.')
+		input.minimumValue = 0
+		input.isMinimumInclusive = True
+		input.isMinimumLimited = True
 
 		# For error message output.
 		inputs.addTextBoxCommandInput('error', '', '', numRows=1, isReadOnly=True)
+
+		self._updateBlindDepthVisibility(inputs)
+
+	def _updateBlindDepthVisibility(self, commandInputs: adsk.core.CommandInputs):
+		halfBlind = commandInputs.itemById('halfBlind').value
+		isPercentage = commandInputs.itemById('blindDepthMode').selectedItem.name != 'Absolute'
+		commandInputs.itemById('blindDepthMode').isVisible = halfBlind
+		commandInputs.itemById('blindDepthPercent').isVisible = halfBlind and isPercentage
+		commandInputs.itemById('blindDepthAbsolute').isVisible = halfBlind and not isPercentage
+		commandInputs.itemById('blindTipClearance').isVisible = halfBlind
 
 	def canSelect(self, entity, input: adsk.core.SelectionCommandInput) -> bool:
 		if input.id == 'faces':
@@ -159,9 +305,11 @@ class BoxJointAddIn(FusionCustomFeatureAddIn):
 		return True
 
 	def areInputsValid(self, commandInputs: adsk.core.CommandInputs) -> bool:
+		self._updateBlindDepthVisibility(commandInputs)
+
 		errorMessage = None
 		try:
-			for input in commandInputs:
+			for input in allInputs(commandInputs):
 				if hasattr(input, 'isValidExpression') and not input.isValidExpression:
 					raise UserInputError(input, 'is invalid')
 
@@ -202,9 +350,16 @@ class BoxJointAddIn(FusionCustomFeatureAddIn):
 		commandInputs.itemById('maxFingerWidth').expression = params.maxFingerWidth.expression
 		commandInputs.itemById('fingerRatio').expression = params.fingerRatio.expression
 		commandInputs.itemById('margin').expression = params.margin.expression
-		commandInputs.itemById('bitDiameter').expression = params.bitDiameter.expression
 		commandInputs.itemById('clearanceAxial').expression = params.clearanceAxial.expression
 		commandInputs.itemById('clearanceLateral').expression = params.clearanceLateral.expression
+
+		commandInputs.itemById('halfBlind').value = params.halfBlind
+		for item in commandInputs.itemById('blindDepthMode').listItems:
+			item.isSelected = (item.name == 'Absolute') == (params.blindDepthMode == 'absolute')
+		commandInputs.itemById('blindDepthPercent').expression = params.blindDepthPercent.expression
+		commandInputs.itemById('blindDepthAbsolute').expression = params.blindDepthAbsolute.expression
+		commandInputs.itemById('blindTipClearance').expression = params.blindTipClearance.expression
+		self._updateBlindDepthVisibility(commandInputs)
 
 	def inputsToParams(self, commandInputs: adsk.core.CommandInputs) -> BoxJointParameters:
 		facesInput: adsk.core.SelectionCommandInput = commandInputs.itemById('faces')
@@ -220,9 +375,15 @@ class BoxJointAddIn(FusionCustomFeatureAddIn):
 			maxFingerWidth=Parameter(commandInputs.itemById('maxFingerWidth')),
 			fingerRatio=Parameter(commandInputs.itemById('fingerRatio')),
 			margin=Parameter(commandInputs.itemById('margin')),
-			bitDiameter=Parameter(commandInputs.itemById('bitDiameter')),
 			clearanceAxial=Parameter(commandInputs.itemById('clearanceAxial')),
 			clearanceLateral=Parameter(commandInputs.itemById('clearanceLateral')),
+			halfBlind=commandInputs.itemById('halfBlind').value,
+			blindDepthMode='absolute'
+				if commandInputs.itemById('blindDepthMode').selectedItem.name == 'Absolute'
+				else 'percentage',
+			blindDepthPercent=Parameter(commandInputs.itemById('blindDepthPercent')),
+			blindDepthAbsolute=Parameter(commandInputs.itemById('blindDepthAbsolute')),
+			blindTipClearance=Parameter(commandInputs.itemById('blindTipClearance')),
 		)
 
 	def customFeatureToParams(
@@ -235,6 +396,15 @@ class BoxJointAddIn(FusionCustomFeatureAddIn):
 		faces = [EntityRef(token) for token in
 			customNamedValues.value('faces').split()]
 
+		try:
+			halfBlind = customNamedValues.value('halfBlind') == 'true'
+		except:
+			halfBlind = False
+		try:
+			blindDepthMode = customNamedValues.value('blindDepthMode')
+		except:
+			blindDepthMode = 'percentage'
+
 		zeroLength = Parameter.length(0)
 		return BoxJointParameters(
 			faces=faces,
@@ -244,9 +414,13 @@ class BoxJointAddIn(FusionCustomFeatureAddIn):
 			maxFingerWidth=Parameter(parameters.get('maxFingerWidth')),
 			fingerRatio=Parameter(parameters.get('fingerRatio', 0.5)),
 			margin=Parameter(parameters.get('margin', zeroLength)),
-			bitDiameter=Parameter(parameters.get('bitDiameter', zeroLength)),
 			clearanceAxial=Parameter(parameters.get('clearanceAxial', zeroLength)),
 			clearanceLateral=Parameter(parameters.get('clearanceLateral', zeroLength)),
+			halfBlind=halfBlind,
+			blindDepthMode=blindDepthMode,
+			blindDepthPercent=Parameter(parameters.get('blindDepthPercent', 20)),
+			blindDepthAbsolute=Parameter(parameters.get('blindDepthAbsolute', Parameter.length(centimeters=0.5))),
+			blindTipClearance=Parameter(parameters.get('blindTipClearance', zeroLength)),
 		)
 
 	def getCustomParameters(self, params: BoxJointParameters) -> dict[str, Parameter]:
@@ -257,9 +431,11 @@ class BoxJointAddIn(FusionCustomFeatureAddIn):
 			'maxFingerWidth': params.maxFingerWidth,
 			'fingerRatio': params.fingerRatio,
 			'margin': params.margin,
-			'bitDiameter': params.bitDiameter,
 			'clearanceAxial': params.clearanceAxial,
 			'clearanceLateral': params.clearanceLateral,
+			'blindDepthPercent': params.blindDepthPercent,
+			'blindDepthAbsolute': params.blindDepthAbsolute,
+			'blindTipClearance': params.blindTipClearance,
 		}
 
 	def getCustomParameterDescriptions(self) -> dict[str, str]:
@@ -270,14 +446,18 @@ class BoxJointAddIn(FusionCustomFeatureAddIn):
 			'maxFingerWidth': 'Max Finger Width',
 			'fingerRatio': 'Finger Ratio',
 			'margin': 'Margin',
-			'bitDiameter': 'Tool Diameter',
 			'clearanceAxial': 'Axial Clearance',
 			'clearanceLateral': 'Lateral Clearance',
+			'blindDepthPercent': 'Blind Depth Percent',
+			'blindDepthAbsolute': 'Blind Depth Absolute',
+			'blindTipClearance': 'Tip Clearance',
 		}
 
 	def getCustomNamedValues(self, params: BoxJointParameters) -> dict[str, str]:
 		return {
 			'faces': ' '.join([face.entityToken for face in params.faces]),
+			'halfBlind': 'true' if params.halfBlind else 'false',
+			'blindDepthMode': params.blindDepthMode,
 		}
 
 	def getDependencies(self, params: BoxJointParameters) -> dict[str, adsk.core.Base]:
@@ -307,11 +487,22 @@ def computeBoxJoint(params: BoxJointParameters) -> BaseCombines:
 
 	# Normalize parameter values.
 	faces = [face.entity for face in params.faces]
-	bitDiameter = max(params.bitDiameter.value, 0)
-	bitRadius = bitDiameter / 2
+	# De-duplicate: a face selected/stored twice would make each butting pair
+	# get processed twice with identical geometry, and subtracting/unioning
+	# that twice over can leave stray sliver artifacts.
+	seenFaceTokens = set()
+	uniqueFaces = []
+	for face in faces:
+		if face.entityToken not in seenFaceTokens:
+			seenFaceTokens.add(face.entityToken)
+			uniqueFaces.append(face)
+	faces = uniqueFaces
+	log(f'BoxJoint: {len(faces)} selected face(s): ' + ' '.join(
+		f'[{i}]{f.body.name!r}:pointOnFace=({f.pointOnFace.x:.4f},{f.pointOnFace.y:.4f},{f.pointOnFace.z:.4f})'
+		for i, f in enumerate(faces)))
 	minFingers = max(int(params.minFingers.value), 3) | 1
 	maxFingers = max(int(params.maxFingers.value) - 1, minFingers) | 1
-	minFingerWidth = max(params.minFingerWidth.value, bitDiameter, 0.0001)
+	minFingerWidth = max(params.minFingerWidth.value, 0.0001)
 	maxFingerWidth = max(params.maxFingerWidth.value, minFingerWidth)
 	fingerRatio = clamp(params.fingerRatio.value,
 		minFingerWidth / (minFingerWidth + maxFingerWidth),
@@ -321,6 +512,11 @@ def computeBoxJoint(params: BoxJointParameters) -> BaseCombines:
 	margin = max(params.margin.value, 0)
 	clearanceAxial = max(params.clearanceAxial.value, 0)
 	clearanceLateral = max(params.clearanceLateral.value, 0)
+	halfBlind = params.halfBlind
+	blindDepthMode = params.blindDepthMode
+	blindDepthPercent = clamp(params.blindDepthPercent.value, 1, 99) / 100
+	blindDepthAbsolute = max(params.blindDepthAbsolute.value, 0)
+	blindTipClearance = max(params.blindTipClearance.value, 0)
 
 	# Add all possible target bodies in case there are no operations on some.
 	for face in faces:
@@ -330,6 +526,8 @@ def computeBoxJoint(params: BoxJointParameters) -> BaseCombines:
 	for faceA, faceB, buttingFace in getAllButtingFaces(faces):
 		bodyA = faceA.body
 		bodyB = faceB.body
+		log(f'BoxJoint: pair bodyA={bodyA.name!r} bodyB={bodyB.name!r} '
+			f'faceA.pointOnFace=({faceA.pointOnFace.x:.4f},{faceA.pointOnFace.y:.4f},{faceA.pointOnFace.z:.4f})')
 		planeA: adsk.core.Plane = faceA.geometry
 		planeB: adsk.core.Plane = faceB.geometry
 		faceAInwardNormal = planeA.normal.copy()
@@ -349,6 +547,8 @@ def computeBoxJoint(params: BoxJointParameters) -> BaseCombines:
 		jointZAxis = outerEdge.direction
 		jointYAxis = faceAInwardNormal
 		jointXAxis = faceAInwardNormal.crossProduct(jointZAxis)
+		log(f'BoxJoint: pair jointOrigin=({jointOrigin.x:.4f},{jointOrigin.y:.4f},{jointOrigin.z:.4f}) '
+			f'jointZAxis=({jointZAxis.x:.4f},{jointZAxis.y:.4f},{jointZAxis.z:.4f})')
 		globalToLocal = adsk.core.Matrix3D.create()
 		globalToLocal.setToAlignCoordinateSystems(
 			fromOrigin=jointOrigin,
@@ -375,6 +575,17 @@ def computeBoxJoint(params: BoxJointParameters) -> BaseCombines:
 		minX, minY, minZ = overlapBox.minPoint.asArray()
 		maxX, maxY, maxZ = overlapBox.maxPoint.asArray()
 
+		# How much material (near the visible face, at minY) stays uncut to hide the joint.
+		blindDepth = 0
+		tipClearance = 0
+		if halfBlind:
+			thickness = maxY - minY
+			blindDepth = (blindDepthAbsolute if blindDepthMode == 'absolute'
+				else thickness * blindDepthPercent)
+			blindDepth = clamp(blindDepth, 0, max(thickness - 0.0001, 0))
+			# Gap left between the tip of the finger and the bottom of the cavity.
+			tipClearance = clamp(blindTipClearance, 0, max(thickness - blindDepth - 0.0001, 0))
+
 		# Compute the number of fingers and their widths.
 		lengthWithMargins = maxZ - minZ
 		length = lengthWithMargins - 2 * margin
@@ -387,6 +598,8 @@ def computeBoxJoint(params: BoxJointParameters) -> BaseCombines:
 			maxFingers)
 		if fingers < minFingers:
 			# Would have too few fingers.
+			log(f'BoxJoint: pair skipped, only {fingers} finger(s) fit '
+				f'(need {minFingers}) for length={length:.4f}')
 			continue
 		fingerAWidth = length / ((1 + rBA) * math.floor(fingers / 2) + 1)
 		if fingerAWidth > maxFingerWidth:
@@ -397,6 +610,8 @@ def computeBoxJoint(params: BoxJointParameters) -> BaseCombines:
 			fingerAWidth = maxFingerWidth * rAB
 		length = fingerAWidth + math.floor(fingers / 2) * (fingerAWidth + fingerBWidth)
 		margin = (lengthWithMargins - length) / 2
+		log(f'BoxJoint: pair sizing fingers={fingers} fingerAWidth={fingerAWidth:.4f} '
+			f'fingerBWidth={fingerBWidth:.4f} margin={margin:.4f} length={length:.4f}')
 
 		# Limit axial clearance.
 		clearanceAxial = min(clearanceAxial,
@@ -414,7 +629,6 @@ def computeBoxJoint(params: BoxJointParameters) -> BaseCombines:
 		vOB = pO.vectorTo(pB)
 		vOBPerp = adsk.core.Vector3D.create(vOB.y, -vOB.x, 0)
 
-		isAcute = pB.x > pO.x + adsk.core.Application.get().pointTolerance
 		isObtuse = pB.x < pO.x - adsk.core.Application.get().pointTolerance
 
 		if isObtuse:
@@ -502,208 +716,42 @@ def computeBoxJoint(params: BoxJointParameters) -> BaseCombines:
 				if not any('ASM_WIRE_SELF_INTERSECTS' in arg for arg in e.args):
 					raise
 
-		if bitRadius > 0:
-			vOA = adsk.core.Vector3D.create(pA.x - pO.x, 0, 0)
-			vOBc = vOB.copy()
-			vOBc.scaleBy(-bitRadius / vOBc.length)
-			vOBc.add(vOBe)
-			vOAPerp = adsk.core.Vector3D.create(-vOA.y, vOA.x, 0)
+		if blindDepth > 0:
+			# Clip everything to a half-space starting at the blind boundary, so the
+			# near-surface band (from minY to minY + blindDepth) is left untouched,
+			# regardless of joint angle or cove shape.
+			blindClipBox = createSimpleBox(
+				minX - 1000, minY + blindDepth, minZ - 1000,
+				2000, 2000, 2000)
+			intersect(fingerACutter, blindClipBox)
 
-			pAc = pAe.copy()
-			pAc.x = pAc.x - bitRadius
-			pBc = pO.copy()
-			pBc.translateBy(vOBc)
-
-			vAeI = pAe.vectorTo(pI)
-			vBeI = pBe.vectorTo(pI)
-			lAeI = adsk.core.InfiniteLine3D.create(pAe, vAeI)
-			lBeI = adsk.core.InfiniteLine3D.create(pBe, vBeI)
-			lAcIc = adsk.core.InfiniteLine3D.create(pAc, vAeI)
-			lBcIc = adsk.core.InfiniteLine3D.create(pBc, vBeI)
-			pIa = pBc.copy()
-			pIa.translateBy(vBeI)
-			pIb = adsk.core.Point3D.create(pI.x - bitRadius, pI.y, pI.z)
-			pIc = lAcIc.intersectWithCurve(lBcIc)[0]
-			vAcIc = pAc.vectorTo(pIc)
-			vBcIc = pBc.vectorTo(pIc)
-			pIae = lAeI.intersectWithCurve(lBcIc)[0]
-			pIbe = lBeI.intersectWithCurve(lAcIc)[0]
-			vAeIaer = pAe.vectorTo(pIae)
-			vAeIaer.scaleBy((vAeIaer.length + clearanceLateral) / vAeIaer.length)
-			vBeIber = pBe.vectorTo(pIbe)
-			vBeIber.scaleBy((vBeIber.length + clearanceLateral) / vBeIber.length)
-
-			# Reference points up and down by the bit radius.
-			zUp = minZ + bitRadius
-			zDown = minZ - bitRadius
-			pAeUp = pAe.copy()
-			pAeUp.z = zUp
-			pAeDown = pAe.copy()
-			pAeDown.z = zDown
-			pBeUp = pBe.copy()
-			pBeUp.z = zUp
-			pBeDown = pBe.copy()
-			pBeDown.z = zDown
-			pAcUp = pAc.copy()
-			pAcUp.z = zUp
-			pAcDown = pAc.copy()
-			pAcDown.z = zDown
-			pBcUp = pBc.copy()
-			pBcUp.z = zUp
-			pBcDown = pBc.copy()
-			pBcDown.z = zDown
-			if isAcute:
-				pIcDown = pIc.copy()
-				pIcDown.z = zDown
-				pIaDown = pIa.copy()
-				pIaDown.z = zDown
-				pIbDown = pIb.copy()
-				pIbDown.z = zDown
-				pUaDown = pIcDown.copy()
-				pUaDown.translateBy(vOAPerp)
-				pUbDown = pIcDown.copy()
-				pUbDown.translateBy(vOBPerp)
-
-			# Add rounded inside corners to the fingers on body B.
-			coveCrossSection = createFaceFromCurves([
-				adsk.core.Arc3D.createByCenter(
-					center=pBcDown,
-					normal=vOBPerp,
-					referenceVector=vOB,
-					radius=bitRadius,
-					startAngle=0,
-					endAngle=0.5 * math.pi),
-				adsk.core.Arc3D.createByCenter(
-					center=pBcUp,
-					normal=vOBPerp,
-					referenceVector=vOB,
-					radius=bitRadius,
-					startAngle=1.5 * math.pi,
-					endAngle=0),
-				adsk.core.Line3D.create(pBeUp, pBeDown),
-			])
-			cove = createObliquePrism(coveCrossSection, vBeIber)
-			translateZ(cove, clearanceAxial / -2)
-			union(fingerACutter, cove)
-			translateZ(cove, fingerBWidth + clearanceAxial)
-			union(fingerACutter, cove)
-			cove = createObliquePrism(coveCrossSection, vBcIc)
-			translate(cove, vLateralClearanceB.x, vLateralClearanceB.y, clearanceAxial / 2)
-			union(fingerBJoiner, cove)
-			translateZ(cove, fingerBWidth - clearanceAxial)
-			union(fingerBJoiner, cove)
-
-			# Add rounded inside corners to the fingers on body A.
-			coveCrossSection = createFaceFromCurves([
-				adsk.core.Arc3D.createByCenter(
-					center=pAcUp,
-					normal=vOAPerp,
-					referenceVector=vOA,
-					radius=bitRadius,
-					startAngle=0,
-					endAngle=0.5 * math.pi),
-				adsk.core.Arc3D.createByCenter(
-					center=pAcDown,
-					normal=vOAPerp,
-					referenceVector=vOA,
-					radius=bitRadius,
-					startAngle=1.5 * math.pi,
-					endAngle=0),
-				adsk.core.Line3D.create(pAeDown, pAeUp),
-			])
-			cove = createObliquePrism(coveCrossSection, vAcIc)
-			translate(cove, clearanceLateral, 0, clearanceAxial / -2)
-			difference(fingerACutter, cove)
-			translateZ(cove, fingerBWidth + clearanceAxial)
-			difference(fingerACutter, cove)
-			cove = createObliquePrism(coveCrossSection, vAeIaer)
-			translateZ(cove, clearanceAxial / 2)
-			difference(fingerBJoiner, cove)
-			translateZ(cove, fingerBWidth - clearanceAxial)
-			difference(fingerBJoiner, cove)
-
-			# Add dog bones (T-bones) on the inside face of body A.
-			dogBoneCrossSection = createFaceFromCurves([
-				adsk.core.Circle3D.createByCenter(
-					center=pIc,
-					normal=vOAPerp,
-					radius=bitRadius),
-			])
-			dogBone = createObliquePrism(dogBoneCrossSection, vAeI)
-			translate(dogBone, clearanceLateral, 0, clearanceAxial / -2)
-			union(fingerACutter, dogBone)
-			translateZ(dogBone, fingerBWidth + clearanceAxial)
-			union(fingerACutter, dogBone)
-			if isAcute:
-				try:
-					dogBone = createObliquePrism(dogBoneCrossSection, vOAPerp)
-					translate(dogBone, clearanceLateral, 0, clearanceAxial / -2)
-					union(fingerACutter, dogBone)
-					translateZ(dogBone, fingerBWidth + clearanceAxial)
-					union(fingerACutter, dogBone)
-				except RuntimeError as e:
-					if not any('ASM_OSCULATING_CURVES' in arg for arg in e.args):
-						raise
-				try:
-					dogBoneWedge = createObliquePrism(
-						createFaceFromCurves([
-							adsk.core.Line3D.create(pIcDown, pUaDown),
-							adsk.core.Line3D.create(pUaDown, pIbDown),
-							adsk.core.Line3D.create(pIbDown, pIcDown),
-						]),
-						adsk.core.Vector3D.create(0, 0, fingerBWidth + bitDiameter + clearanceAxial))
-					translate(dogBoneWedge, clearanceLateral, 0, clearanceAxial / -2)
-					union(fingerACutter, dogBoneWedge)
-				except RuntimeError as e:
-					# Ignore if wedge is too tiny.
-					if not any('ASM_WIRE_SELF_INTERSECTS' in arg for arg in e.args):
-						raise
-
-			# Add dog bones (T-bones) on the inside face of body B.
-			dogBoneCrossSection = createFaceFromCurves([
-				adsk.core.Circle3D.createByCenter(
-					center=pIc,
-					normal=vOBPerp,
-					radius=bitRadius),
-			])
-			dogBone = createObliquePrism(dogBoneCrossSection, vBeI)
-			translate(dogBone, vLateralClearanceB.x, vLateralClearanceB.y, clearanceAxial / 2)
-			difference(fingerBJoiner, dogBone)
-			translateZ(dogBone, fingerBWidth - clearanceAxial)
-			difference(fingerBJoiner, dogBone)
-			if isAcute:
-				try:
-					dogBone = createObliquePrism(dogBoneCrossSection, vOBPerp)
-					translate(dogBone, vLateralClearanceB.x, vLateralClearanceB.y, clearanceAxial / 2)
-					difference(fingerBJoiner, dogBone)
-					translateZ(dogBone, fingerBWidth - clearanceAxial)
-					difference(fingerBJoiner, dogBone)
-				except RuntimeError as e:
-					if not any('ASM_OSCULATING_CURVES' in arg for arg in e.args):
-						raise
-				try:
-					dogBoneWedge = createObliquePrism(
-						createFaceFromCurves([
-							adsk.core.Line3D.create(pIcDown, pUbDown),
-							adsk.core.Line3D.create(pUbDown, pIaDown),
-							adsk.core.Line3D.create(pIaDown, pIcDown),
-						]),
-						adsk.core.Vector3D.create(0, 0, bitDiameter + clearanceAxial / 2))
-					translate(dogBoneWedge, vLateralClearanceB.x, vLateralClearanceB.y, 0)
-					difference(fingerBJoiner, dogBoneWedge)
-					translateZ(dogBoneWedge, fingerBWidth - clearanceAxial / 2)
-					difference(fingerBJoiner, dogBoneWedge)
-				except RuntimeError as e:
-					# Ignore if wedge is too tiny.
-					if not any('ASM_WIRE_SELF_INTERSECTS' in arg for arg in e.args):
-						raise
+			# The finger itself is clipped further in by `tipClearance`, so its tip
+			# stops short of the cavity's bottom instead of touching it.
+			tenonClipBox = blindClipBox
+			if tipClearance > 0:
+				tenonClipBox = createSimpleBox(
+					minX - 1000, minY + blindDepth + tipClearance, minZ - 1000,
+					2000, 2000, 2000)
+			intersect(fingerBJoiner, tenonClipBox)
 
 		# A single cutter for all B fingers.
 		cutterB = createPrism(crossSectionB, lengthWithMargins)
+		if blindDepth > 0:
+			intersect(cutterB, blindClipBox)
 
 		# Move each finger into its final position and combine with body A and body B.
 		for i in range(0, math.floor(fingers / 2)):
 			fingerZ = margin + fingerAWidth + i * (fingerAWidth + fingerBWidth)
+
+			# Log the two vertical edges (full local-Y span) where this finger's far
+			# wall (constant local X = pI.x) meets its near and far end walls
+			# (constant local Z). This corner is always exactly 90 degrees by
+			# construction of the joint's local axes, regardless of the joint's
+			# acute/obtuse angle -- unlike the X-Y cross-section corner at `pI`
+			# itself, whose angle does vary. A future dogbone hole would be drilled
+			# along this same vertical edge, so this is the position to verify first.
+			_logVerticalEdge(f'finger[{i}] near edge', pI.x, fingerZ, minY, maxY, localToGlobal)
+			_logVerticalEdge(f'finger[{i}] far edge', pI.x, fingerZ + fingerBWidth, minY, maxY, localToGlobal)
 
 			# Cut this finger from body A.
 			finger = tempBrepMgr.copy(fingerACutter)
@@ -720,6 +768,8 @@ def computeBoxJoint(params: BoxJointParameters) -> BaseCombines:
 
 		# Add the joint area to body B.
 		joinerB = createPrism(crossSection, lengthWithMargins)
+		if blindDepth > 0:
+			intersect(joinerB, blindClipBox)
 		tempBrepMgr.transform(joinerB, localToGlobal)
 		intersect(joinerB, bodyA)
 		baseCombines.add(BooleanOperation.union(
@@ -759,6 +809,7 @@ def getButtingFaces(faceA: adsk.fusion.BRepFace, faceB: adsk.fusion.BRepFace) ->
 		return buttingFaces
 
 	# Check all planar faces adjacent to face B.
+	seenTokens = set()
 	for edgeOnFaceB in faceB.edges:
 		for candidateButtingFace in edgeOnFaceB.faces:
 			if candidateButtingFace == faceB:
@@ -785,8 +836,16 @@ def getButtingFaces(faceA: adsk.fusion.BRepFace, faceB: adsk.fusion.BRepFace) ->
 					tempBrepMgr.copy(candidateButtingFace),
 					tempBrepMgr.copy(f),
 					False)
-				if imprint[3].size() > 0:
-					# This face butts up with a face on body A.
+				if imprint[3].size() > 0 and candidateButtingFace.entityToken not in seenTokens:
+					# This face butts up with a face on body A. `candidateButtingFace`
+					# can be reached via more than one edge of `faceB` (or matched
+					# against more than one coplanar face `f` on body A), so guard
+					# against adding the same butting face twice -- a duplicate joint
+					# would subtract/union near-identical geometry twice, which can
+					# leave stray sliver artifacts from the boolean kernel.
+					# (Compared by `entityToken`, not `==`, since separately-fetched
+					# BRepFace wrappers for the same underlying face compare unequal.)
+					seenTokens.add(candidateButtingFace.entityToken)
 					buttingFaces.append(candidateButtingFace)
 
 	return buttingFaces

@@ -1,0 +1,51 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 800 340" font-family="Helvetica, Arial, sans-serif">
+	<rect x="0" y="0" width="800" height="340" fill="#ffffff"/>
+
+	<text x="400" y="28" text-anchor="middle" font-size="18" font-weight="bold" fill="#222">Axial vs. Lateral Clearance</text>
+	<text x="400" y="48" text-anchor="middle" font-size="13" fill="#666">top-down view of one finger fitted into its socket</text>
+
+	<!-- shared axis legend -->
+	<g transform="translate(40,70)">
+		<line x1="0" y1="40" x2="60" y2="40" stroke="#333" stroke-width="1.5" marker-end="url(#arrow)"/>
+		<text x="30" y="34" font-size="11" fill="#333">along joint</text>
+		<line x1="0" y1="40" x2="0" y2="0" stroke="#333" stroke-width="1.5" marker-end="url(#arrow)"/>
+		<text x="4" y="-6" font-size="11" fill="#333">into corner (depth)</text>
+	</g>
+
+	<defs>
+		<marker id="arrow" markerWidth="8" markerHeight="8" refX="4" refY="4" orient="auto">
+			<path d="M0,0 L8,4 L0,8 z" fill="#333"/>
+		</marker>
+	</defs>
+
+	<!-- LEFT: axial clearance -->
+	<g transform="translate(70,120)">
+		<text x="100" y="-20" text-anchor="middle" font-size="14" font-weight="bold" fill="#333">Axial Clearance</text>
+		<!-- socket (larger, dashed) -->
+		<rect x="0" y="0" width="200" height="120" fill="#eeeeee" stroke="#999" stroke-width="1.5" stroke-dasharray="4 3"/>
+		<!-- finger (actual size, offset to show gap on both sides along the joint direction) -->
+		<rect x="20" y="0" width="160" height="120" fill="#5b8fd9"/>
+		<!-- gap arrows, left and right, along "joint" direction -->
+		<path d="M 2 -8 L 18 -8" stroke="#c0392b" stroke-width="2" marker-end="url(#arrow)"/>
+		<path d="M 18 -8 L 2 -8" stroke="#c0392b" stroke-width="2" marker-end="url(#arrow)"/>
+		<path d="M 182 -8 L 198 -8" stroke="#c0392b" stroke-width="2" marker-end="url(#arrow)"/>
+		<path d="M 198 -8 L 182 -8" stroke="#c0392b" stroke-width="2" marker-end="url(#arrow)"/>
+		<text x="100" y="158" text-anchor="middle" font-size="12" fill="#c0392b">gap split evenly on both sides, along the fingers' length</text>
+	</g>
+
+	<!-- RIGHT: lateral clearance -->
+	<g transform="translate(500,120)">
+		<text x="100" y="-20" text-anchor="middle" font-size="14" font-weight="bold" fill="#333">Lateral Clearance</text>
+		<!-- socket (larger, dashed), extra depth only at the far/back wall -->
+		<rect x="0" y="0" width="200" height="140" fill="#eeeeee" stroke="#999" stroke-width="1.5" stroke-dasharray="4 3"/>
+		<!-- finger, flush with the front (outer corner) but short of the back wall -->
+		<rect x="0" y="0" width="200" height="110" fill="#5b8fd9"/>
+		<text x="100" y="55" text-anchor="middle" font-size="12" fill="#ffffff">finger</text>
+		<text x="100" y="128" text-anchor="middle" font-size="11" fill="#999">socket back wall</text>
+		<!-- gap arrow, vertical, between finger tip and socket back wall -->
+		<path d="M 220 110 L 220 140" stroke="#c0392b" stroke-width="2" marker-end="url(#arrow)"/>
+		<path d="M 220 140 L 220 110" stroke="#c0392b" stroke-width="2" marker-end="url(#arrow)"/>
+		<text x="240" y="128" font-size="12" fill="#c0392b">gap</text>
+		<text x="100" y="162" text-anchor="middle" font-size="12" fill="#c0392b">gap between the finger's tip and the back of its socket</text>
+	</g>
+</svg>

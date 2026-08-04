@@ -296,7 +296,7 @@ class BooleanOperation:
 		return cls(
 			targetBody=targetBody,
 			toolBody=toolBody,
-			operation=adsk.fusion.BooleanTypes.IntersectBooleanType)
+			operation=adsk.fusion.BooleanTypes.IntersectionBooleanType)
 
 	@classmethod
 	def union(cls, targetBody: adsk.fusion.BRepBody, toolBody: adsk.fusion.BRepBody) -> 'BooleanOperation':

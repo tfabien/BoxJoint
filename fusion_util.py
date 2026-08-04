@@ -41,6 +41,16 @@ def newObjectCollection(objects) -> adsk.core.ObjectCollection:
 	return collection
 
 
+def allInputs(commandInputs: adsk.core.CommandInputs):
+	"""
+	Yields every `CommandInput`, including those nested inside `GroupCommandInput`s.
+	"""
+	for input in commandInputs:
+		yield input
+		if isinstance(input, adsk.core.GroupCommandInput):
+			yield from allInputs(input.children)
+
+
 def newEventHandler(handler, superclass):
 	class EventHandler(superclass):
 		def notify(self, eventArgs):

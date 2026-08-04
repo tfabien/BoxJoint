@@ -1,0 +1,44 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 800 300" font-family="Helvetica, Arial, sans-serif">
+	<rect x="0" y="0" width="800" height="300" fill="#ffffff"/>
+
+	<text x="400" y="28" text-anchor="middle" font-size="18" font-weight="bold" fill="#222">Fingers, Margin &amp; Finger Ratio</text>
+	<text x="400" y="48" text-anchor="middle" font-size="13" fill="#666">looking at the joint edge from outside</text>
+
+	<!-- margin (left) -->
+	<rect x="60" y="110" width="60" height="70" fill="#eeeeee" stroke="#999" stroke-width="1.5" stroke-dasharray="4 3"/>
+
+	<!-- alternating fingers: wide "A" fingers and narrow "B" fingers -->
+	<rect x="120" y="110" width="70" height="70" fill="#f4a259"/>
+	<rect x="190" y="110" width="46" height="70" fill="#5b8fd9"/>
+	<rect x="236" y="110" width="70" height="70" fill="#f4a259"/>
+	<rect x="306" y="110" width="46" height="70" fill="#5b8fd9"/>
+	<rect x="352" y="110" width="70" height="70" fill="#f4a259"/>
+	<rect x="422" y="110" width="46" height="70" fill="#5b8fd9"/>
+	<rect x="468" y="110" width="70" height="70" fill="#f4a259"/>
+	<rect x="538" y="110" width="46" height="70" fill="#5b8fd9"/>
+	<rect x="584" y="110" width="70" height="70" fill="#f4a259"/>
+
+	<!-- margin (right) -->
+	<rect x="654" y="110" width="60" height="70" fill="#eeeeee" stroke="#999" stroke-width="1.5" stroke-dasharray="4 3"/>
+
+	<!-- outline over the whole strip -->
+	<rect x="60" y="110" width="654" height="70" fill="none" stroke="#333" stroke-width="1.5"/>
+
+	<!-- margin labels -->
+	<text x="90" y="200" text-anchor="middle" font-size="13" fill="#555">Margin</text>
+	<text x="684" y="200" text-anchor="middle" font-size="13" fill="#555">Margin</text>
+
+	<!-- finger ratio callout -->
+	<path d="M 155 220 L 155 190" stroke="#f4a259" stroke-width="2" fill="none"/>
+	<path d="M 213 220 L 213 190" stroke="#5b8fd9" stroke-width="2" fill="none"/>
+	<text x="155" y="236" text-anchor="middle" font-size="13" fill="#f4a259" font-weight="bold">A finger</text>
+	<text x="213" y="252" text-anchor="middle" font-size="13" fill="#5b8fd9" font-weight="bold">B finger</text>
+	<text x="184" y="272" text-anchor="middle" font-size="12" fill="#666">Finger Ratio sets this width split (0.5 = equal)</text>
+
+	<!-- min/max finger width brace on one A finger -->
+	<path d="M 236 100 L 236 92 L 306 92 L 306 100" stroke="#333" stroke-width="1" fill="none"/>
+	<text x="271" y="82" text-anchor="middle" font-size="12" fill="#333">between Min and Max Finger Width</text>
+
+	<!-- finger count note -->
+	<text x="400" y="286" text-anchor="middle" font-size="12" fill="#666">Number of fingers is chosen automatically between Min Fingers and Max Fingers to best fill the length</text>
+</svg>
